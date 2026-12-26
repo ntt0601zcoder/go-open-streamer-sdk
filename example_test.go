@@ -111,7 +111,7 @@ func ExampleEventsService() {
 // auditedStreams changes one method of a service and leaves the others.
 type auditedStreams struct{ openstreamer.StreamsService }
 
-func (a auditedStreams) Delete(ctx context.Context, name string, opts ...openstreamer.CallOption) error {
+func (a auditedStreams) Delete(ctx context.Context, name string, opts ...openstreamer.WriteOption) error {
 	log.Println("delete", name)
 	return a.StreamsService.Delete(ctx, name, opts...)
 }

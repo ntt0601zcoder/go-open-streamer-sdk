@@ -11,7 +11,7 @@ import (
 type ConfigService interface {
 	// Get returns the config's YAML text, its secrets masked, and its tag for [ConfigService.Put]. Only an
 	// editor may read it. It takes [IfNoneMatch].
-	Get(ctx context.Context, opts ...CallOption) (yaml []byte, etag string, err error)
+	Get(ctx context.Context, opts ...ReadOption) (yaml []byte, etag string, err error)
 
 	// Put replaces the whole config and applies it. etag is the tag that Get returned with the text that yaml
 	// was made from: the server refuses a write without one. A secret left as [Mask] keeps the stored one.
@@ -41,12 +41,12 @@ type configService struct{ c *core }
 
 const configPath = "/api/v1/config"
 
-func (s *configService) Get(ctx context.Context, opts ...CallOption) (yaml []byte, etag string, err error) {
+func (s *configService) Get(ctx context.Context, opts ...ReadOption) (yaml []byte, etag string, err error) {
 	b, h, err := s.c.getBytes(ctx, configPath, opts)
 	if err != nil {
 		return nil, "", err
 	}
-	return b, h.Get("ETag"), nil
+	return b, etagOf(h), nil
 }
 
 // ApplyResult is what a write of the config or a reload did.
@@ -66,7 +66,7 @@ func (s *configService) Put(ctx context.Context, yaml []byte, etag string) (*App
 	var out ApplyResult
 	_, err := s.c.do(ctx, call{
 		method: http.MethodPut, path: configPath, body: bytes.NewReader(yaml),
-		contentType: "application/yaml", opts: []CallOption{IfMatch(etag)},
+		contentType: "application/yaml", options: IfMatch(etag).set,
 	}, &out)
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ func (s *configService) Put(ctx context.Context, yaml []byte, etag string) (*App
 }
 
 func (s *configService) Update(ctx context.Context, edit func(*ConfigDocument) error) (*ApplyResult, error) {
-	return update(ctx, func() (*ApplyResult, error) {
+	return update(ctx, func() (func() (*ApplyResult, error), error) {
 		text, etag, err := s.Get(ctx)
 		if err != nil {
 			return nil, err
@@ -90,7 +90,7 @@ func (s *configService) Update(ctx context.Context, edit func(*ConfigDocument) e
 		if text, err = doc.Text(); err != nil {
 			return nil, err
 		}
-		return s.Put(ctx, text, etag)
+		return func() (*ApplyResult, error) { return s.Put(ctx, text, etag) }, nil
 	})
 }
 

@@ -53,4 +53,7 @@ mark the bad one with a `retract` line in `go.mod`. Commit nothing on `release` 
   old, would open the stream to those it kept out.
 - An empty tag in `IfMatch` is an error, so that a lost tag never becomes an unconditional write.
 - Only reads are sent again after a 503.
+- Each kind of call has its own option type, because the server ignores a condition that a route does not have: an
+  `IfAbsent` that a stream's `Put` took would replace the stream.
+- A redirect to another scheme, host or port is an error, because the credentials would go along.
 - No error, log or formatted client holds a credential.

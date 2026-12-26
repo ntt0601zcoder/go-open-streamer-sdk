@@ -36,7 +36,7 @@ const (
 //
 //	type auditedStreams struct{ openstreamer.StreamsService }
 //
-//	func (a auditedStreams) Delete(ctx context.Context, name string, opts ...openstreamer.CallOption) error {
+//	func (a auditedStreams) Delete(ctx context.Context, name string, opts ...openstreamer.WriteOption) error {
 //		log.Println("delete", name)
 //		return a.StreamsService.Delete(ctx, name, opts...)
 //	}
@@ -71,7 +71,8 @@ type core struct {
 type Option func(*core) error
 
 // WithBasicAuth sends the name and password of a user of the server's config with every request. The
-// credentials cross the network in clear over http.
+// credentials cross the network in clear over http. No request follows a redirect to another scheme, host or
+// port, so they reach the server of the base URL alone.
 func WithBasicAuth(user, password string) Option {
 	return func(c *core) error {
 		if user == "" {
@@ -157,11 +158,15 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 			return nil, err
 		}
 	}
-	// net/http turns a redirected PUT or DELETE into a GET, which would look like a write that worked.
+	// net/http turns a redirected PUT or DELETE into a GET, which would look like a write that worked, and it
+	// sends the credentials along to another port and from https to http.
 	follow := c.http.CheckRedirect
 	c.http.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if via[0].Method != http.MethodGet {
 			return http.ErrUseLastResponse
+		}
+		if origin(req.URL) != origin(via[0].URL) {
+			return errors.New("the redirect leaves the server of the base URL, and the credentials stay with it")
 		}
 		if follow != nil {
 			return follow(req, via)
@@ -175,7 +180,7 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 		System:  &systemService{c},
 		Streams: &streamsService{c},
 		Events: &eventsService{
-			c: c, idle: eventIdle, reconnectMin: eventReconnectMin, reconnectMax: eventReconnectMax,
+			c: c, answer: headerTimeout, idle: eventIdle, reconnectMin: eventReconnectMin, reconnectMax: eventReconnectMax,
 		},
 		Config:   &configService{c},
 		Sessions: &sessionsService{c},
@@ -184,6 +189,14 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 		VOD:      &vodService{c},
 		Webhooks: &webhooksService{c},
 	}, nil
+}
+
+func origin(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
 func defaultTransport() http.RoundTripper {
@@ -201,8 +214,9 @@ type call struct {
 	method, path string
 	query        url.Values
 	body         io.Reader
+	size         int64 // of the body, when net/http cannot tell; 0 is not known
 	contentType  string
-	opts         []CallOption
+	options      func(http.Header) error // nil for none
 }
 
 // send sends the request and returns a 2xx answer, whose body the caller closes. Any other answer is an
@@ -230,16 +244,15 @@ func (c *core) sendOnce(ctx context.Context, in call) (*http.Response, error) {
 	if len(in.query) > 0 {
 		target += "?" + in.query.Encode()
 	}
-	body := in.body
-	if _, ok := body.(io.Closer); ok {
-		body = struct{ io.Reader }{body} // net/http would close the caller's reader
-	}
-	req, err := http.NewRequestWithContext(ctx, in.method, target, body)
+	req, err := http.NewRequestWithContext(ctx, in.method, target, in.body)
 	if err != nil {
 		return nil, fmt.Errorf("openstreamer: %s %s: %w", in.method, in.path, err)
 	}
-	for _, opt := range in.opts {
-		if err := opt(req.Header); err != nil {
+	if in.size > 0 {
+		req.ContentLength = in.size
+	}
+	if in.options != nil {
+		if err := in.options(req.Header); err != nil {
 			return nil, err
 		}
 	}
@@ -293,8 +306,8 @@ func (c *core) get(ctx context.Context, path string, query url.Values, out any) 
 }
 
 // getBytes reads a whole answer that is no JSON document of this package.
-func (c *core) getBytes(ctx context.Context, path string, opts []CallOption) ([]byte, http.Header, error) {
-	resp, err := c.send(ctx, call{method: http.MethodGet, path: path, opts: opts})
+func (c *core) getBytes(ctx context.Context, path string, opts []ReadOption) ([]byte, http.Header, error) {
+	resp, err := c.send(ctx, call{method: http.MethodGet, path: path, options: setAll(opts)})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -307,13 +320,13 @@ func (c *core) getBytes(ctx context.Context, path string, opts []CallOption) ([]
 }
 
 // putJSON writes a document.
-func (c *core) putJSON(ctx context.Context, path string, in, out any, opts []CallOption) (reply, error) {
+func (c *core) putJSON(ctx context.Context, path string, in, out any, opts []WriteOption) (reply, error) {
 	b, err := json.Marshal(in)
 	if err != nil {
 		return reply{}, fmt.Errorf("openstreamer: PUT %s: encode the document: %w", path, err)
 	}
 	return c.do(ctx, call{
-		method: http.MethodPut, path: path, body: bytes.NewReader(b), contentType: "application/json", opts: opts,
+		method: http.MethodPut, path: path, body: bytes.NewReader(b), contentType: "application/json", options: setAll(opts),
 	}, out)
 }
 
@@ -326,11 +339,16 @@ const (
 	updateLastWait  = 500 * time.Millisecond
 )
 
-// update runs try until it does not lose to another write.
-func update[T any](ctx context.Context, try func() (*T, error)) (*T, error) {
+// update runs prepare, which reads and edits, and then the write that it returns, until the write does not
+// lose to another one.
+func update[T any](ctx context.Context, prepare func() (write func() (*T, error), err error)) (*T, error) {
 	limit := updateFirstWait
 	for attempt := 1; ; attempt++ {
-		out, err := try()
+		write, err := prepare()
+		if err != nil {
+			return nil, err
+		}
+		out, err := write()
 		if attempt == updateAttempts || !HasCode(err, CodePreconditionFailed) {
 			return out, err
 		}
@@ -341,8 +359,8 @@ func update[T any](ctx context.Context, try func() (*T, error)) (*T, error) {
 	}
 }
 
-func (c *core) delete(ctx context.Context, path string, opts []CallOption) error {
-	_, err := c.do(ctx, call{method: http.MethodDelete, path: path, opts: opts}, nil)
+func (c *core) delete(ctx context.Context, path string, opts []WriteOption) error {
+	_, err := c.do(ctx, call{method: http.MethodDelete, path: path, options: setAll(opts)}, nil)
 	return err
 }
 
@@ -354,15 +372,15 @@ type Download struct {
 	Size        int64 // the bytes this download holds; -1 when the server does not say
 }
 
-func (c *core) download(ctx context.Context, path string, opts []CallOption) (*Download, error) {
-	resp, err := c.send(ctx, call{method: http.MethodGet, path: path, opts: opts}) //nolint:bodyclose // the caller closes the Download
+func (c *core) download(ctx context.Context, path string, options func(http.Header) error) (*Download, error) {
+	resp, err := c.send(ctx, call{method: http.MethodGet, path: path, options: options}) //nolint:bodyclose // the caller closes the Download
 	if err != nil {
 		return nil, err
 	}
 	return &Download{
 		ReadCloser:  resp.Body,
 		ContentType: resp.Header.Get("Content-Type"),
-		ETag:        resp.Header.Get("ETag"),
+		ETag:        etagOf(resp.Header),
 		Size:        resp.ContentLength,
 	}, nil
 }

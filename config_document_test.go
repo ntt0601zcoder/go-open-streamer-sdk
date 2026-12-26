@@ -239,6 +239,11 @@ func TestUpdate(t *testing.T) {
 	if _, err := c.Streams.Update(ctx, "cam1", func(*Stream) error { return stop }); !errors.Is(err, stop) {
 		t.Errorf("the edit's error: %v", err)
 	}
+	// The edit's own refused write is no race that this one lost.
+	inner, runs := &Error{StatusCode: 412, Code: CodePreconditionFailed}, 0
+	if _, err := c.Streams.Update(ctx, "cam1", func(*Stream) error { runs++; return inner }); !errors.Is(err, inner) || runs != 1 {
+		t.Errorf("the edit's own 412: %v after %d runs", err, runs)
+	}
 	rename := func(st *Stream) error {
 		st.Name = "cam2"
 		return nil

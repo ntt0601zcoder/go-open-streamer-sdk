@@ -31,6 +31,7 @@ func (f *feed) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"error":{"code":"unauthorized","message":"sign in again"}}`)
 		return
 	}
+	w.Header().Set("Content-Type", "text/event-stream")
 	f.script[n](w, r)
 }
 
@@ -50,7 +51,7 @@ func feedClient(t *testing.T, f *feed) *Client {
 	if !ok {
 		t.Fatal("no eventsService")
 	}
-	ev.reconnectMin, ev.reconnectMax, ev.idle = time.Millisecond, 4*time.Millisecond, 200*time.Millisecond
+	ev.reconnectMin, ev.reconnectMax, ev.idle, ev.answer = time.Millisecond, 4*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
 	return c
 }
 
@@ -160,6 +161,72 @@ func TestSubscribeEnds(t *testing.T) {
 		}
 		if n != 2 {
 			t.Errorf("%d events", n)
+		}
+	})
+	t.Run("panic", func(t *testing.T) {
+		closed := make(chan struct{})
+		f := &feed{script: []func(http.ResponseWriter, *http.Request){func(w http.ResponseWriter, r *http.Request) {
+			silent(w, r)
+			close(closed)
+		}}}
+		func() {
+			defer func() { _ = recover() }()
+			for range feedClient(t, f).Events.Subscribe(context.Background()) {
+				panic("a bug of the consumer")
+			}
+		}()
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Error("the connection is still open")
+		}
+	})
+	t.Run("silence", func(t *testing.T) {
+		noAnswer := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+		f := &feed{script: []func(http.ResponseWriter, *http.Request){silent, noAnswer}}
+		var why []error
+		opts := SubscribeOptions{OnDisconnect: func(err error) { why = append(why, err) }}
+		for range feedClient(t, f).Events.SubscribeWith(context.Background(), opts) { //nolint:revive // to its end
+		}
+		if len(why) != 2 || !errors.Is(why[0], errFeedSilent) || !errors.Is(why[1], errFeedSilent) || errors.Is(why[0], context.Canceled) {
+			t.Errorf("disconnected for %v", why)
+		}
+	})
+	t.Run("quiet feed", func(t *testing.T) {
+		var ended time.Time
+		var gaps time.Duration
+		f := &feed{}
+		for range 9 {
+			f.script = append(f.script, func(w http.ResponseWriter, _ *http.Request) {
+				if !ended.IsZero() {
+					gaps += time.Since(ended)
+				}
+				fmt.Fprint(w, ": keep-alive\n\n")
+				w.(http.Flusher).Flush()
+				time.Sleep(110 * time.Millisecond)
+				ended = time.Now()
+			})
+		}
+		c := feedClient(t, f)
+		c.Events.(*eventsService).reconnectMax = 100 * time.Millisecond
+		for range c.Events.Subscribe(context.Background()) { //nolint:revive // to its end
+		}
+		// A wait that never went back would add up to 1+2+4+8+16+32+64+100 ms.
+		if gaps > 150*time.Millisecond {
+			t.Errorf("waited %v between good connections", gaps)
+		}
+	})
+	t.Run("no feed", func(t *testing.T) {
+		f := &feed{script: []func(http.ResponseWriter, *http.Request){func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, "<html>")
+		}, silent}}
+		var last error
+		for _, err := range feedClient(t, f).Events.Subscribe(context.Background()) {
+			last = err
+		}
+		if last == nil || len(f.lastIDs) != 1 {
+			t.Errorf("ended with %v after %d connections", last, len(f.lastIDs))
 		}
 	})
 	t.Run("bad event", func(t *testing.T) {

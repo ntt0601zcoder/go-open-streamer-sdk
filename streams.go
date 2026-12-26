@@ -30,7 +30,7 @@ type StreamsService interface {
 	//
 	// A document with a field that this SDK does not know is refused with [ErrUnknownFields]. A server older
 	// than a field that st sets refuses it with [CodeBadRequest].
-	Put(ctx context.Context, st *Stream, opts ...CallOption) (*PutStreamResult, error)
+	Put(ctx context.Context, st *Stream, opts ...WriteOption) (*PutStreamResult, error)
 
 	// Update changes a part of a stream: it reads the document, has edit change it, and writes it back only if
 	// nobody else wrote in between. When someone did, it starts again from the new document, so edit may run
@@ -46,7 +46,7 @@ type StreamsService interface {
 
 	// Delete removes a stream from the config. A runtime stream is in no config: end its publisher's session
 	// instead. It takes [IfMatch].
-	Delete(ctx context.Context, name string, opts ...CallOption) error
+	Delete(ctx context.Context, name string, opts ...WriteOption) error
 
 	// Status returns the state of a stream, a runtime stream too.
 	Status(ctx context.Context, name string) (*Status, error)
@@ -66,7 +66,7 @@ type StreamsService interface {
 	DVR(ctx context.Context, name string, opts *DVROptions) (*DVRInfo, error)
 
 	// Thumbnail returns the latest preview of a stream, a JPEG. It takes [IfNoneMatch].
-	Thumbnail(ctx context.Context, name string, opts ...CallOption) (*Download, error)
+	Thumbnail(ctx context.Context, name string, opts ...ReadOption) (*Download, error)
 
 	// MintToken has the server sign a token of the stream. The package token of this module signs the same
 	// token without the server.
@@ -122,7 +122,7 @@ func (s *streamsService) Get(ctx context.Context, name string) (st *Stream, etag
 	if err != nil {
 		return nil, "", err
 	}
-	return st, resp.header.Get("ETag"), nil
+	return st, etagOf(resp.header), nil
 }
 
 func (s *streamsService) Resolved(ctx context.Context, name string) (*Stream, error) {
@@ -148,7 +148,7 @@ type PutStreamResult struct {
 	ETag    string  `json:"-"` // the stream's new tag
 }
 
-func (s *streamsService) Put(ctx context.Context, st *Stream, opts ...CallOption) (*PutStreamResult, error) {
+func (s *streamsService) Put(ctx context.Context, st *Stream, opts ...WriteOption) (*PutStreamResult, error) {
 	if st == nil {
 		return nil, errors.New("openstreamer: Streams.Put: the stream is nil")
 	}
@@ -164,12 +164,12 @@ func (s *streamsService) Put(ctx context.Context, st *Stream, opts ...CallOption
 	if err != nil {
 		return nil, err
 	}
-	out.ETag = resp.header.Get("ETag")
+	out.ETag = etagOf(resp.header)
 	return &out, nil
 }
 
 func (s *streamsService) Update(ctx context.Context, name string, edit func(*Stream) error) (*PutStreamResult, error) {
-	return update(ctx, func() (*PutStreamResult, error) {
+	return update(ctx, func() (func() (*PutStreamResult, error), error) {
 		st, etag, err := s.Get(ctx, name)
 		if err != nil {
 			return nil, err
@@ -180,11 +180,11 @@ func (s *streamsService) Update(ctx context.Context, name string, edit func(*Str
 		if st.Name != name {
 			return nil, errors.New("openstreamer: Streams.Update: the edit changed the name, which is the stream's key")
 		}
-		return s.Put(ctx, st, IfMatch(etag))
+		return func() (*PutStreamResult, error) { return s.Put(ctx, st, IfMatch(etag)) }, nil
 	})
 }
 
-func (s *streamsService) Delete(ctx context.Context, name string, opts ...CallOption) error {
+func (s *streamsService) Delete(ctx context.Context, name string, opts ...WriteOption) error {
 	path, err := streamPath(name, "")
 	if err != nil {
 		return err
@@ -270,12 +270,12 @@ func (s *streamsService) DVR(ctx context.Context, name string, opts *DVROptions)
 	return getStream[DVRInfo](ctx, s.c, name, "/dvr", q)
 }
 
-func (s *streamsService) Thumbnail(ctx context.Context, name string, opts ...CallOption) (*Download, error) {
+func (s *streamsService) Thumbnail(ctx context.Context, name string, opts ...ReadOption) (*Download, error) {
 	path, err := streamPath(name, "/thumbnail.jpg")
 	if err != nil {
 		return nil, err
 	}
-	return s.c.download(ctx, path, opts)
+	return s.c.download(ctx, path, setAll(opts))
 }
 
 // TokenAction is what a token allows.
@@ -299,6 +299,11 @@ type TokenRequest struct {
 type Token struct {
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// Format keeps the token out of a message that prints t.
+func (t Token) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "{Token:%s ExpiresAt:%s}", Mask, t.ExpiresAt)
 }
 
 func (s *streamsService) MintToken(ctx context.Context, name string, req TokenRequest) (*Token, error) {

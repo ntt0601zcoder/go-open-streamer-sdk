@@ -3,7 +3,6 @@ package openstreamer
 import (
 	"context"
 	"io"
-	"net/http"
 	"net/url"
 	"time"
 )
@@ -14,15 +13,16 @@ type AssetsService interface {
 	List(ctx context.Context) ([]Asset, error)
 
 	// Get reads an asset's bytes. It takes [IfNoneMatch] and [ByteRange].
-	Get(ctx context.Context, name string, opts ...CallOption) (*Download, error)
+	Get(ctx context.Context, name string, opts ...DownloadOption) (*Download, error)
 
 	// Put uploads an asset, whose name ends in .png, .jpg, .jpeg, .ttf or .otf, and gives it to the streams
-	// that name it. It does not close r. It takes [IfMatch] and [IfAbsent].
-	Put(ctx context.Context, name string, r io.Reader, opts ...CallOption) (*PutAssetResult, error)
+	// that name it. It does not close r, and reads it no more once it returns, unless ctx ended during a Read.
+	// It takes [IfMatch] and [IfAbsent].
+	Put(ctx context.Context, name string, r io.Reader, opts ...UploadOption) (*PutAssetResult, error)
 
 	// Delete removes an asset. It fails with [CodeAssetInUse] while a stream or a template names it. It takes
 	// [IfMatch].
-	Delete(ctx context.Context, name string, opts ...CallOption) error
+	Delete(ctx context.Context, name string, opts ...WriteOption) error
 }
 
 type assetsService struct{ c *core }
@@ -70,15 +70,15 @@ func (s *assetsService) List(ctx context.Context) ([]Asset, error) {
 	return out.Assets, nil
 }
 
-func (s *assetsService) Get(ctx context.Context, name string, opts ...CallOption) (*Download, error) {
+func (s *assetsService) Get(ctx context.Context, name string, opts ...DownloadOption) (*Download, error) {
 	path, err := assetPath(name)
 	if err != nil {
 		return nil, err
 	}
-	return s.c.download(ctx, path, opts)
+	return s.c.download(ctx, path, setAll(opts))
 }
 
-func (s *assetsService) Put(ctx context.Context, name string, r io.Reader, opts ...CallOption) (*PutAssetResult, error) {
+func (s *assetsService) Put(ctx context.Context, name string, r io.Reader, opts ...UploadOption) (*PutAssetResult, error) {
 	path, err := assetPath(name)
 	if err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ func (s *assetsService) Put(ctx context.Context, name string, r io.Reader, opts 
 	return &out, nil
 }
 
-func (s *assetsService) Delete(ctx context.Context, name string, opts ...CallOption) error {
+func (s *assetsService) Delete(ctx context.Context, name string, opts ...WriteOption) error {
 	path, err := assetPath(name)
 	if err != nil {
 		return err
@@ -107,14 +107,15 @@ type VODService interface {
 	List(ctx context.Context, mount, dir string) (*VODListing, error)
 
 	// Get reads a file of a mount. It takes [IfNoneMatch] and [ByteRange].
-	Get(ctx context.Context, mount, path string, opts ...CallOption) (*Download, error)
+	Get(ctx context.Context, mount, path string, opts ...DownloadOption) (*Download, error)
 
-	// Put uploads a file, .ts, .mp4, .m4v or .mov, and makes the directories of its path. It streams r and does
-	// not close it. It takes [IfMatch] and [IfAbsent].
-	Put(ctx context.Context, mount, path string, r io.Reader, opts ...CallOption) (*PutVODResult, error)
+	// Put uploads a file, .ts, .mp4, .m4v or .mov, and makes the directories of its path. It streams r, does
+	// not close it, and reads it no more once it returns, unless ctx ended during a Read. It takes [IfMatch] and
+	// [IfAbsent].
+	Put(ctx context.Context, mount, path string, r io.Reader, opts ...UploadOption) (*PutVODResult, error)
 
 	// Delete removes a file. It fails with [CodeVODFileInUse] while a stream uses it. It takes [IfMatch].
-	Delete(ctx context.Context, mount, path string, opts ...CallOption) error
+	Delete(ctx context.Context, mount, path string, opts ...WriteOption) error
 }
 
 type vodService struct{ c *core }
@@ -189,15 +190,15 @@ func (s *vodService) List(ctx context.Context, mount, dir string) (*VODListing, 
 	return &out, nil
 }
 
-func (s *vodService) Get(ctx context.Context, mount, path string, opts ...CallOption) (*Download, error) {
+func (s *vodService) Get(ctx context.Context, mount, path string, opts ...DownloadOption) (*Download, error) {
 	p, err := vodFile(mount, path)
 	if err != nil {
 		return nil, err
 	}
-	return s.c.download(ctx, p, opts)
+	return s.c.download(ctx, p, setAll(opts))
 }
 
-func (s *vodService) Put(ctx context.Context, mount, path string, r io.Reader, opts ...CallOption) (*PutVODResult, error) {
+func (s *vodService) Put(ctx context.Context, mount, path string, r io.Reader, opts ...UploadOption) (*PutVODResult, error) {
 	p, err := vodFile(mount, path)
 	if err != nil {
 		return nil, err
@@ -209,18 +210,10 @@ func (s *vodService) Put(ctx context.Context, mount, path string, r io.Reader, o
 	return &out, nil
 }
 
-func (s *vodService) Delete(ctx context.Context, mount, path string, opts ...CallOption) error {
+func (s *vodService) Delete(ctx context.Context, mount, path string, opts ...WriteOption) error {
 	p, err := vodFile(mount, path)
 	if err != nil {
 		return err
 	}
 	return s.c.delete(ctx, p, opts)
-}
-
-// upload puts a file's bytes, and reports whether the file is new.
-func (c *core) upload(ctx context.Context, path string, r io.Reader, out any, opts []CallOption) (created bool, err error) {
-	resp, err := c.do(ctx, call{
-		method: http.MethodPut, path: path, body: r, contentType: "application/octet-stream", opts: opts,
-	}, out)
-	return err == nil && resp.status == http.StatusCreated, err
 }

@@ -10,6 +10,7 @@ import (
 	"io"
 	"iter"
 	"math/rand/v2"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -44,6 +45,7 @@ type EventsService interface {
 type eventsService struct {
 	c *core
 
+	answer                     time.Duration // without an answer, a new connection is given up
 	idle                       time.Duration // without a byte, a connection is dead: the server sends one every 15 s
 	reconnectMin, reconnectMax time.Duration
 }
@@ -72,8 +74,13 @@ func (s *eventsService) SubscribeWith(ctx context.Context, opts SubscribeOptions
 			yield(Event{}, ctxErr(ctx, err))
 			return
 		}
+		defer func() { // the consumer may leave by a panic
+			if conn != nil {
+				conn.close()
+			}
+		}()
 		for {
-			before := last
+			before, start := last, time.Now()
 			end := conn.read(&last, yield)
 			conn.close()
 			switch {
@@ -86,7 +93,7 @@ func (s *eventsService) SubscribeWith(ctx context.Context, opts SubscribeOptions
 				yield(Event{}, end.err)
 				return
 			}
-			if last != before {
+			if last != before || time.Since(start) >= s.reconnectMax { // it was a good connection
 				wait = s.reconnectMin
 			}
 			conn, err = nil, end.err
@@ -112,7 +119,6 @@ func (s *eventsService) SubscribeWith(ctx context.Context, opts SubscribeOptions
 			}
 			// Without an event to resume after, the server cannot tell what was missed.
 			if last == "" && !yield(Event{Type: EventReset, Data: json.RawMessage("{}")}, nil) {
-				conn.close()
 				return
 			}
 		}
@@ -135,12 +141,13 @@ func ctxErr(ctx context.Context, err error) error {
 // feedConn is one connection of the feed.
 type feedConn struct {
 	body   io.ReadCloser
-	cancel context.CancelFunc
+	ctx    context.Context //nolint:containedctx // of this connection alone
+	cancel context.CancelCauseFunc
 	idle   time.Duration
 }
 
 func (f *feedConn) close() {
-	f.cancel()
+	f.cancel(nil)
 	_ = f.body.Close() // the connection is given up, whatever it says
 }
 
@@ -152,13 +159,32 @@ func (s *eventsService) connect(ctx context.Context, types []string, last string
 	if last != "" {
 		q.Set("last_id", last)
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
+	dead := time.AfterFunc(s.answer, func() { cancel(errFeedSilent) })
+	defer dead.Stop()
 	resp, err := s.c.send(ctx, call{method: http.MethodGet, path: "/api/v1/events", query: q}) //nolint:bodyclose // feedConn.close does
 	if err != nil {
-		cancel()
+		err = silence(ctx, err)
+		cancel(nil)
 		return nil, err
 	}
-	return &feedConn{body: resp.Body, cancel: cancel, idle: s.idle}, nil
+	conn := &feedConn{body: resp.Body, ctx: ctx, cancel: cancel, idle: s.idle}
+	if typ, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); typ != "text/event-stream" {
+		conn.close()
+		return nil, fmt.Errorf("openstreamer: GET /api/v1/events: the answer is no event feed, but %q", typ)
+	}
+	return conn, nil
+}
+
+var errFeedSilent = errors.New("openstreamer: the event feed went silent")
+
+// silence returns errFeedSilent in place of err when that ended the connection's ctx: err would say that the
+// caller canceled it.
+func silence(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), errFeedSilent) {
+		return errFeedSilent
+	}
+	return err
 }
 
 // feedEnd is why a connection's reading ended.
@@ -175,7 +201,7 @@ const maxFrame = 4 << 20
 
 // read yields the connection's events until it ends, and keeps last at the latest one's ID.
 func (f *feedConn) read(last *string, yield func(Event, error) bool) feedEnd {
-	dead := time.AfterFunc(f.idle, f.cancel)
+	dead := time.AfterFunc(f.idle, func() { f.cancel(errFeedSilent) })
 	defer dead.Stop()
 	sc := bufio.NewScanner(f.body)
 	sc.Buffer(nil, maxFrame)
@@ -222,7 +248,7 @@ func (f *feedConn) read(last *string, yield func(Event, error) bool) feedEnd {
 		dead.Reset(f.idle)
 	}
 	if err := sc.Err(); err != nil {
-		return feedEnd{err: fmt.Errorf("openstreamer: read the event feed: %w", err)}
+		return feedEnd{err: silence(f.ctx, fmt.Errorf("openstreamer: read the event feed: %w", err))}
 	}
 	return feedEnd{err: errFeedEnded}
 }

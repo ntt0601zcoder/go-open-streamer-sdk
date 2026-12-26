@@ -375,6 +375,7 @@ func TestRoutes(t *testing.T) {
 		}
 		switch {
 		case key == "GET /api/v1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, "id: a-1\nevent: stream.started\ndata: {\"id\":\"a-1\",\"type\":\"stream.started\",\"data\":{}}\n\n")
 		case ops[key].Responses["204"].Content != nil || strings.HasPrefix(key, "DELETE") || key == "POST /api/v1/logout":
 			w.WriteHeader(http.StatusNoContent)

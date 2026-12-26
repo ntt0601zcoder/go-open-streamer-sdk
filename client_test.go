@@ -1,6 +1,7 @@
 package openstreamer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -196,6 +198,56 @@ func TestRedirectedWriteFails(t *testing.T) {
 	}
 }
 
+func TestRedirectKeepsTheCredentials(t *testing.T) {
+	leaked := false
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		leaked = true
+		fmt.Fprint(w, "{}")
+	}))
+	defer other.Close()
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	}, WithBasicAuth("ops", "hunter2"))
+	if _, err := c.System.Me(context.Background()); err == nil || leaked || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("another server was asked: %t, %v", leaked, err)
+	}
+
+	parse := func(s string) *url.URL {
+		u, err := url.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	if origin(parse("https://Host/a")) != origin(parse("https://host:443/b")) || origin(parse("https://h")) == origin(parse("http://h")) {
+		t.Error("origin compares wrongly")
+	}
+}
+
+func TestWeakTags(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `W/"a"`) // as nginx with gzip
+		fmt.Fprint(w, `{"name":"a"}`)
+	})
+	if _, etag, err := c.Streams.Get(context.Background(), "a"); err != nil || etag != `"a"` {
+		t.Errorf("%q, %v", etag, err)
+	}
+}
+
+func TestSecretsAreNotPrinted(t *testing.T) {
+	tok, in := Token{Token: "hunter2"}, SignedIn{Token: "hunter2", Me: Me{Name: "ops"}}
+	for _, v := range []any{tok, &tok, in, &in, []Token{tok}} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+			if s := fmt.Sprintf(verb, v); strings.Contains(s, "hunter2") || !strings.Contains(s, Mask) {
+				t.Errorf("%s of %T prints %s", verb, v, s)
+			}
+		}
+	}
+	if b, err := json.Marshal(tok); err != nil || !strings.Contains(string(b), "hunter2") {
+		t.Errorf("%s, %v", b, err)
+	}
+}
+
 func TestConditions(t *testing.T) {
 	var got http.Header
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -328,6 +380,80 @@ func TestUploadLeavesTheReaderOpen(t *testing.T) {
 	}
 }
 
+// slowReader takes its time over each Read, as a pipe or a network disk does.
+type slowReader struct{ *strings.Reader }
+
+func (r *slowReader) Read(p []byte) (int, error) {
+	time.Sleep(time.Millisecond)
+	return r.Reader.Read(p)
+}
+
+// TestUploadIsOverWhenPutReturns: a caller may use the reader again after a refusal that came early.
+func TestUploadIsOverWhenPutReturns(t *testing.T) {
+	want := strings.Repeat("0123456789abcdef", 1<<16) // more than a server reads after a refusal
+	var refuse atomic.Bool
+	var got string
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if refuse.CompareAndSwap(true, false) {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		fmt.Fprint(w, "{}")
+	})
+	ctx := context.Background()
+	for range 10 {
+		refuse.Store(true)
+		r := &slowReader{strings.NewReader(want)}
+		if _, err := c.VOD.Put(ctx, "vod", "a.ts", r); err == nil {
+			t.Fatal("the upload was not refused")
+		}
+		if _, err := r.Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.VOD.Put(ctx, "vod", "a.ts", r); err != nil || got != want {
+			t.Fatalf("the second upload: %v, %d bytes, right %t", err, len(got), got == want)
+		}
+	}
+}
+
+func TestUploadOfABlockedReader(t *testing.T) {
+	c := newTestClient(t, func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) })
+	r, w := io.Pipe()
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := c.Assets.Put(ctx, "a.png", r); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("got %v", err)
+	}
+	if _, err := c.Assets.Put(ctx, "a.png", nil); err == nil {
+		t.Error("a nil reader was taken")
+	}
+}
+
+func TestUploadSize(t *testing.T) {
+	var size int64
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		size = r.ContentLength
+		_, _ = io.Copy(io.Discard, r.Body)
+		fmt.Fprint(w, "{}")
+	})
+	for i, tt := range []struct {
+		r    io.Reader
+		want int64
+	}{
+		{strings.NewReader("abc"), 3},
+		{bytes.NewReader([]byte("abc")), 3},
+		{bytes.NewBufferString("abc"), 3},
+		{&slowReader{strings.NewReader("abc")}, -1},
+	} {
+		if _, err := c.Assets.Put(context.Background(), "a.png", tt.r); err != nil || size != tt.want {
+			t.Errorf("reader %d: %v, size %d, want %d", i, err, size, tt.want)
+		}
+	}
+}
+
 func TestQueries(t *testing.T) {
 	var got string
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -351,7 +477,7 @@ type loud struct {
 	deleted []string
 }
 
-func (l *loud) Delete(ctx context.Context, name string, opts ...CallOption) error {
+func (l *loud) Delete(ctx context.Context, name string, opts ...WriteOption) error {
 	l.deleted = append(l.deleted, name)
 	return l.StreamsService.Delete(ctx, name, opts...)
 }

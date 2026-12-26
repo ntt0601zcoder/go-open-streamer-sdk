@@ -18,14 +18,14 @@ type PoliciesService interface {
 	// the new rules refuse. It takes [IfMatch].
 	//
 	// A document with a field that this SDK does not know is refused with [ErrUnknownFields].
-	Put(ctx context.Context, p *Policy, opts ...CallOption) (*PutPolicyResult, error)
+	Put(ctx context.Context, p *Policy, opts ...WriteOption) (*PutPolicyResult, error)
 
 	// Update changes a part of a policy, as [StreamsService.Update] does for a stream.
 	Update(ctx context.Context, code string, edit func(*Policy) error) (*PutPolicyResult, error)
 
 	// Delete removes a policy. It fails with [CodePolicyInUse] while a stream or a template names it. It takes
 	// [IfMatch].
-	Delete(ctx context.Context, code string, opts ...CallOption) error
+	Delete(ctx context.Context, code string, opts ...WriteOption) error
 
 	// Status returns who uses a policy, and what it refused.
 	Status(ctx context.Context, code string) (*PolicyStatus, error)
@@ -92,7 +92,7 @@ func (s *policiesService) Get(ctx context.Context, code string) (p *Policy, etag
 	if err != nil {
 		return nil, "", err
 	}
-	return p, resp.header.Get("ETag"), nil
+	return p, etagOf(resp.header), nil
 }
 
 // PolicyApplied is what an edit did to a policy.
@@ -112,7 +112,7 @@ type PutPolicyResult struct {
 	ETag    string        `json:"-"` // the policy's new tag
 }
 
-func (s *policiesService) Put(ctx context.Context, p *Policy, opts ...CallOption) (*PutPolicyResult, error) {
+func (s *policiesService) Put(ctx context.Context, p *Policy, opts ...WriteOption) (*PutPolicyResult, error) {
 	if p == nil {
 		return nil, errors.New("openstreamer: Policies.Put: the policy is nil")
 	}
@@ -128,12 +128,12 @@ func (s *policiesService) Put(ctx context.Context, p *Policy, opts ...CallOption
 	if err != nil {
 		return nil, err
 	}
-	out.ETag = resp.header.Get("ETag")
+	out.ETag = etagOf(resp.header)
 	return &out, nil
 }
 
 func (s *policiesService) Update(ctx context.Context, code string, edit func(*Policy) error) (*PutPolicyResult, error) {
-	return update(ctx, func() (*PutPolicyResult, error) {
+	return update(ctx, func() (func() (*PutPolicyResult, error), error) {
 		p, etag, err := s.Get(ctx, code)
 		if err != nil {
 			return nil, err
@@ -144,11 +144,11 @@ func (s *policiesService) Update(ctx context.Context, code string, edit func(*Po
 		if p.Code != code {
 			return nil, errors.New("openstreamer: Policies.Update: the edit changed the code, which is the policy's key")
 		}
-		return s.Put(ctx, p, IfMatch(etag))
+		return func() (*PutPolicyResult, error) { return s.Put(ctx, p, IfMatch(etag)) }, nil
 	})
 }
 
-func (s *policiesService) Delete(ctx context.Context, code string, opts ...CallOption) error {
+func (s *policiesService) Delete(ctx context.Context, code string, opts ...WriteOption) error {
 	path, err := policyPath(code, "")
 	if err != nil {
 		return err

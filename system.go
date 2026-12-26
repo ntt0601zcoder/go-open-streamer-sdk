@@ -3,6 +3,7 @@ package openstreamer
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 )
@@ -46,6 +47,11 @@ type SignedIn struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	IdleSec   int       `json:"idle_sec"` // the sign-in ends after so long without a request
 	Me        Me        `json:"me"`
+}
+
+// Format keeps the token out of a message that prints s.
+func (s SignedIn) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "{Token:%s ExpiresAt:%s IdleSec:%d Me:%+v}", Mask, s.ExpiresAt, s.IdleSec, s.Me)
 }
 
 // SystemService reads the server's version, its metrics and the client's user, and signs in.
