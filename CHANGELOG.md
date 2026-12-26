@@ -1,8 +1,9 @@
 # Changelog
 
-Every release names the Open Streamer release it is made for, and the ones it is tested with.
+Every release names the Open Streamer release it is made for, and the ones it is tested with. The first section is
+that of `Version` in `version.go`, and becomes the notes of its GitHub release.
 
-## v0.1.0 (unreleased)
+## v0.1.0
 
 Made for Open Streamer v2.0.3. Works with v2.0.0 to v2.0.3.
 

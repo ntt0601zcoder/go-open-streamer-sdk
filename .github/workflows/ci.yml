@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # release.yml runs it on the commit it is about to tag
 
 permissions:
   contents: read

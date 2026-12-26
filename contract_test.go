@@ -460,7 +460,7 @@ func TestVersionsDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "\n## "+Version) {
+	if !strings.Contains(string(b), "\n## "+Version+"\n") {
 		t.Errorf("CHANGELOG.md has no %s", Version)
 	}
 }

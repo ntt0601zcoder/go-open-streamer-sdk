@@ -25,6 +25,22 @@ wherever the SDK lags.
 
 A server release leaves *Works with* only when the SDK stops working with it, which raises `MinServerVersion`.
 
+## Release
+
+A merge of `main` into `release` releases the `Version` of `version.go`:
+
+1. On `main`, set `Version` in `version.go`, and write its section `## v0.x.y` at the top of `CHANGELOG.md`. For a new
+   minor version, add its row to the first table of `README.md`.
+2. Open a pull request from `main` into `release`. The check *release check* says whether the version can be released.
+3. Merge it with **Create a merge commit**. A squash or a rebase is refused.
+
+`.github/workflows/release.yml` then runs the whole CI on the merge commit, makes the tag and the GitHub release with
+the section of `CHANGELOG.md` as its notes, and installs the release from the Go module proxy. When a job fails
+before the tag is made, nothing is released: run it again, or merge a fix.
+
+A released version never changes, because the module proxy keeps it for ever. Fix a bad release with the next one, and
+mark the bad one with a `retract` line in `go.mod`. Commit nothing on `release` itself.
+
 ## Decisions
 
 - The types are written by hand, not generated: the ETags, the event feed, the uploads and the fields where an absent
