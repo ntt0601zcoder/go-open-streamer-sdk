@@ -133,7 +133,7 @@ func (s *policiesService) Put(ctx context.Context, p *Policy, opts ...CallOption
 }
 
 func (s *policiesService) Update(ctx context.Context, code string, edit func(*Policy) error) (*PutPolicyResult, error) {
-	return update(func() (*PutPolicyResult, error) {
+	return update(ctx, func() (*PutPolicyResult, error) {
 		p, etag, err := s.Get(ctx, code)
 		if err != nil {
 			return nil, err

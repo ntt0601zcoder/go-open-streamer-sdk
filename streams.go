@@ -34,7 +34,9 @@ type StreamsService interface {
 
 	// Update changes a part of a stream: it reads the document, has edit change it, and writes it back only if
 	// nobody else wrote in between. When someone did, it starts again from the new document, so edit may run
-	// more than once. An error of edit ends it with nothing written, and is returned as it is.
+	// more than once. An error of edit ends it with nothing written, and is returned as it is. Callers that
+	// update at once therefore keep each other's changes, and the last one wins where they change the same
+	// field. One that loses 15 times in a row gets the server's refusal, with [CodePreconditionFailed].
 	//
 	//	_, err := c.Streams.Update(ctx, "cam1", func(st *openstreamer.Stream) error {
 	//		st.Title = "Front gate"
@@ -167,7 +169,7 @@ func (s *streamsService) Put(ctx context.Context, st *Stream, opts ...CallOption
 }
 
 func (s *streamsService) Update(ctx context.Context, name string, edit func(*Stream) error) (*PutStreamResult, error) {
-	return update(func() (*PutStreamResult, error) {
+	return update(ctx, func() (*PutStreamResult, error) {
 		st, etag, err := s.Get(ctx, name)
 		if err != nil {
 			return nil, err

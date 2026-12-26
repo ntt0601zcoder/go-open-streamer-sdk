@@ -19,7 +19,8 @@ type ConfigService interface {
 
 	// Update changes a part of the config: it reads the text, has edit change it, and writes it back only if
 	// nobody else wrote in between. When someone did, it starts again from the new text, so edit may run more
-	// than once. An error of edit ends it with nothing written, and is returned as it is.
+	// than once. An error of edit ends it with nothing written, and is returned as it is. Any edit of a stream
+	// or a policy changes the text too. Callers at once fare as in [StreamsService.Update].
 	//
 	//	_, err := c.Config.Update(ctx, func(cfg *openstreamer.ConfigDocument) error {
 	//		return cfg.Set("sessions.idle_timeout_sec", 60)
@@ -74,7 +75,7 @@ func (s *configService) Put(ctx context.Context, yaml []byte, etag string) (*App
 }
 
 func (s *configService) Update(ctx context.Context, edit func(*ConfigDocument) error) (*ApplyResult, error) {
-	return update(func() (*ApplyResult, error) {
+	return update(ctx, func() (*ApplyResult, error) {
 		text, etag, err := s.Get(ctx)
 		if err != nil {
 			return nil, err

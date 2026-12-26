@@ -67,6 +67,9 @@ res, err := c.Streams.Put(ctx, &openstreamer.Stream{
 The API has no partial update: a `PUT` replaces the whole document, and drops what it leaves out. `Update` reads the
 document, changes it and writes it back, only if nobody else wrote in between. If someone did, it starts again.
 
+So two callers that update at once both succeed. If they change different fields, both changes stay; if they change
+the same field, the last one wins. A plain `Put` without `IfMatch` has no such check: it replaces what is there.
+
 ```go
 _, err := c.Streams.Update(ctx, "cam1", func(st *openstreamer.Stream) error {
 	st.Title = "Front gate"

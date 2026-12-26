@@ -412,6 +412,51 @@ func TestIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("updates at once", func(t *testing.T) {
+		if _, err := c.Streams.Put(ctx, &openstreamer.Stream{Name: "shared", Disabled: true, Inputs: []openstreamer.Input{{URL: "rtsp://127.0.0.1:1/0"}}}); err != nil {
+			t.Fatal(err)
+		}
+		// Every caller adds one entry, so a lost update is a missing entry.
+		const streamCallers, configCallers = 7, 20
+		var wg sync.WaitGroup
+		for i := range streamCallers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := c.Streams.Update(ctx, "shared", func(st *openstreamer.Stream) error {
+					st.Inputs = append(st.Inputs, openstreamer.Input{URL: fmt.Sprintf("rtsp://127.0.0.1:1/%d", i+1)})
+					return nil
+				}); err != nil {
+					t.Errorf("stream caller %d: %v", i, err)
+				}
+			}()
+		}
+		for i := range configCallers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := c.Config.Update(ctx, func(cfg *openstreamer.ConfigDocument) error {
+					return cfg.Set(fmt.Sprintf("templates[t%d]", i), openstreamer.Template{})
+				}); err != nil {
+					t.Errorf("config caller %d: %v", i, err)
+				}
+			}()
+		}
+		wg.Wait()
+		if st, _, err := c.Streams.Get(ctx, "shared"); err != nil || len(st.Inputs) != 1+streamCallers {
+			t.Errorf("%+v, %v", st, err)
+		}
+		text, _, err := c.Config.Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range configCallers {
+			if !strings.Contains(string(text), fmt.Sprintf("name: t%d\n", i)) {
+				t.Errorf("the template of caller %d is lost", i)
+			}
+		}
+	})
+
 	t.Run("files", func(t *testing.T) {
 		ts := bytes.Repeat(append([]byte{0x47}, make([]byte, 187)...), 10)
 		up, err := c.VOD.Put(ctx, "library", "phim/tập 1.ts", bytes.NewReader(ts), openstreamer.IfAbsent())

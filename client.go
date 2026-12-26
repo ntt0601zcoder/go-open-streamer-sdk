@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
@@ -316,16 +317,29 @@ func (c *core) putJSON(ctx context.Context, path string, in, out any, opts []Cal
 	}, out)
 }
 
-// updateAttempts bounds how often an Update starts again because someone else wrote first.
-const updateAttempts = 5
+// An Update that loses to another write starts again, at most so many times in all. Between two attempts it
+// waits a random time, up to a limit that doubles from the first to the last, so that many callers at once
+// all get their turn.
+const (
+	updateAttempts  = 15
+	updateFirstWait = 10 * time.Millisecond
+	updateLastWait  = 500 * time.Millisecond
+)
 
 // update runs try until it does not lose to another write.
-func update[T any](try func() (*T, error)) (*T, error) {
+func update[T any](ctx context.Context, try func() (*T, error)) (*T, error) {
+	limit := updateFirstWait
 	for attempt := 1; ; attempt++ {
 		out, err := try()
 		if attempt == updateAttempts || !HasCode(err, CodePreconditionFailed) {
 			return out, err
 		}
+		select {
+		case <-time.After(rand.N(limit)):
+		case <-ctx.Done():
+			return nil, fmt.Errorf("openstreamer: wait to update again: %w", ctx.Err())
+		}
+		limit = min(2*limit, updateLastWait)
 	}
 }
 

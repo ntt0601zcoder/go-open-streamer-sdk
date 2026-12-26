@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 const configText = `# The config of edge-1.
@@ -225,6 +226,12 @@ func TestUpdate(t *testing.T) {
 	s.rivals, s.puts = 100, 0
 	if _, err := c.Streams.Update(ctx, "cam1", func(*Stream) error { return nil }); !HasCode(err, CodePreconditionFailed) || s.puts != updateAttempts {
 		t.Errorf("a document that never rests: %v after %d writes", err, s.puts)
+	}
+
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := c.Streams.Update(short, "cam1", func(*Stream) error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a context that ends: %v", err)
 	}
 
 	s.rivals, s.puts = 0, 0
