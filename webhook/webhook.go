@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	openstreamer "github.com/ntt0601zcoder/go-open-streamer-sdk"
+	openstreamer "github.com/ntt0601zcoder/open-streamer-go-sdk"
 )
 
 // The headers of a signed request.

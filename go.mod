@@ -1,4 +1,4 @@
-module github.com/ntt0601zcoder/go-open-streamer-sdk
+module github.com/ntt0601zcoder/open-streamer-go-sdk
 
 go 1.23.0
 
