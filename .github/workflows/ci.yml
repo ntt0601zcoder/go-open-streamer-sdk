@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call: # release.yml runs it on the commit it is about to tag
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.23", stable] # the oldest is go.mod's
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - run: go vet ./...
+      - run: go test -race -shuffle=on ./...
+      - run: go mod tidy && git diff --exit-code
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.14.0
+
+  # The releases of README's "Works with", each a real server.
+  server:
+    name: Open Streamer ${{ matrix.server }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [v2.0.0, v2.0.1, v2.0.2, v2.0.3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: |
+          bin=$(scripts/fetch-server.sh ${{ matrix.server }} "$RUNNER_TEMP/server")
+          echo "OPENSTREAMER_BIN=$bin" >> "$GITHUB_ENV"
+      - run: go test -race -count=1 -v -run TestIntegration .

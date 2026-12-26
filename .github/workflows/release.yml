@@ -1,0 +1,93 @@
+name: Release
+
+# Merging main into release, with a merge commit, releases the version of version.go: the whole CI runs
+# on the merge commit, and then the tag and the GitHub release are made. On a pull request into release,
+# only the guards run. CONTRIBUTING.md has the steps.
+
+on:
+  pull_request:
+    branches: [release]
+  push:
+    branches: [release]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: release check
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        run: |
+          out=$(scripts/release.sh check)
+          echo "$out" | tee -a "$GITHUB_OUTPUT"
+
+  ci:
+    if: github.event_name == 'push'
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [check, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Make the tag and the release
+        run: |
+          # Once more: a re-run of this job alone keeps the answer of an older check, and another version may
+          # be out by now.
+          out=$(scripts/release.sh check)
+          [ "$out" = "tag=$TAG" ]
+          # The tag, if it exists, is at this commit now. This address knows no drafts.
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" >/dev/null 2>&1; then
+            echo "$TAG is released: this is a second run"
+            exit 0
+          fi
+          scripts/release.sh notes > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+  # Asking the module proxy for the version makes it known to go get and pkg.go.dev.
+  install:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Install the release as a user does
+        run: |
+          module="github.com/$GITHUB_REPOSITORY"
+          mkdir "$RUNNER_TEMP/user" && cd "$RUNNER_TEMP/user"
+          go mod init example.com/user
+          for wait in 5 15 30 60 0; do
+            if go get "$module@$TAG"; then
+              go build "$module/..."
+              exit 0
+            fi
+            sleep "$wait"
+          done
+          exit 1
