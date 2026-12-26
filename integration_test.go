@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	openstreamer "github.com/ntt0601zcoder/go-open-streamer-sdk"
-	"github.com/ntt0601zcoder/go-open-streamer-sdk/token"
-	"github.com/ntt0601zcoder/go-open-streamer-sdk/webhook"
+	openstreamer "github.com/ntt0601zcoder/open-streamer-go-sdk"
+	"github.com/ntt0601zcoder/open-streamer-go-sdk/token"
+	"github.com/ntt0601zcoder/open-streamer-go-sdk/webhook"
 )
 
 const (

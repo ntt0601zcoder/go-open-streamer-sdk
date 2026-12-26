@@ -19,7 +19,7 @@ import (
 const Mask = "xxxxx"
 
 const (
-	clientName = "go-open-streamer-sdk"
+	clientName = "open-streamer-go-sdk"
 
 	defaultRetries    = 2
 	retryBase         = 500 * time.Millisecond

@@ -5,15 +5,15 @@
 
 # Go SDK for Open Streamer
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ntt0601zcoder/go-open-streamer-sdk.svg)](https://pkg.go.dev/github.com/ntt0601zcoder/go-open-streamer-sdk)
-[![CI](https://github.com/ntt0601zcoder/go-open-streamer-sdk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ntt0601zcoder/go-open-streamer-sdk/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ntt0601zcoder/open-streamer-go-sdk.svg)](https://pkg.go.dev/github.com/ntt0601zcoder/open-streamer-go-sdk)
+[![CI](https://github.com/ntt0601zcoder/open-streamer-go-sdk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ntt0601zcoder/open-streamer-go-sdk/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 The Go client of [Open Streamer](https://github.com/ntt0601zcoder/open-streamer) v2: its REST API, live events, play and
 publish tokens, and webhooks.
 
 ```sh
-go get github.com/ntt0601zcoder/go-open-streamer-sdk
+go get github.com/ntt0601zcoder/open-streamer-go-sdk
 ```
 
 ## Supported versions
@@ -51,7 +51,7 @@ res, err := c.Streams.Put(ctx, &openstreamer.Stream{
 ```
 
 The client has the parts `Streams`, `Config`, `Policies`, `Sessions`, `Events`, `Assets`, `VOD`, `Webhooks` and
-`System`. The [reference](https://pkg.go.dev/github.com/ntt0601zcoder/go-open-streamer-sdk) has every method, with
+`System`. The [reference](https://pkg.go.dev/github.com/ntt0601zcoder/open-streamer-go-sdk) has every method, with
 examples.
 
 ## Update a part
