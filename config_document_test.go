@@ -267,3 +267,122 @@ func TestUpdate(t *testing.T) {
 		t.Errorf("%v: %s", err, s.doc)
 	}
 }
+
+func openConfig(t *testing.T, text string) *ConfigDocument {
+	t.Helper()
+	doc, err := ParseConfig([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// TestConfigDocumentKeepsUnknownFields: a stale SDK that reads a part and writes it back drops nothing.
+func TestConfigDocumentKeepsUnknownFields(t *testing.T) {
+	const text = `policies:
+  - code: p
+    deny_asn: [1]
+streams:
+  - name: s
+    future: 1
+    outputs: {hls: true, whep: true}
+templates:
+  - name: t
+    live: {future: 1}
+`
+	doc := openConfig(t, text)
+	var (
+		p  Policy
+		ps []Policy
+		st *Stream
+		tm Template
+		o  Outputs
+	)
+	for path, v := range map[string]any{
+		"policies[p]": &p, "policies": &ps, "streams[s]": &st, "templates[t]": &tm, "streams[s].outputs": &o,
+	} {
+		if err := doc.Get(path, v); err != nil {
+			t.Fatal(err)
+		}
+		if err := doc.Set(path, v); !errors.Is(err, ErrUnknownFields) {
+			t.Errorf("Set(%s): %v", path, err)
+		}
+	}
+	if got, _ := doc.Text(); string(got) != text {
+		t.Errorf("a refused edit changed the text:\n%s", got)
+	}
+	// A map has a place for every field, and so has a path to one key.
+	m := map[string]any{}
+	if err := errors.Join(doc.Get("policies[p]", &m), doc.Set("policies[p]", m), doc.Set("policies[p].deny_ips", []string{"192.0.2.7"})); err != nil {
+		t.Error(err)
+	}
+	if got, _ := doc.Text(); !strings.Contains(string(got), "deny_asn:") {
+		t.Errorf("a field is lost:\n%s", got)
+	}
+}
+
+func TestConfigDocumentDates(t *testing.T) {
+	doc := openConfig(t, "streams:\n  - name: s\n    title: 2026-01-01\n    tags: [2026-02-03, 2026-02-03 04:05:06]\n")
+	var st Stream
+	if err := errors.Join(doc.Get("streams[s]", &st), doc.Set("streams[s]", st)); err != nil {
+		t.Fatal(err)
+	}
+	var again Stream
+	if err := doc.Get("streams[s]", &again); err != nil || again.Title != "2026-01-01" || strings.Join(again.Tags, ",") != "2026-02-03,2026-02-03 04:05:06" {
+		t.Errorf("%+v, %v", again, err)
+	}
+}
+
+func TestConfigDocumentEntries(t *testing.T) {
+	const text = `users:
+  - name: a
+  - name: b
+    streams:
+streams:
+  - name: s
+    inputs:
+      - url: udp://:5000
+    dvr:
+      renditions: [720p]
+    outputs:
+      push:
+        - url: rtmp://h/a
+`
+	doc := openConfig(t, text)
+	push := map[string]any{"url": "rtmp://h/b"}
+	for name, err := range map[string]error{
+		"rename":                doc.Set("users[a]", map[string]any{"name": "b"}),
+		"append another name":   doc.Set("users[c]", map[string]any{"name": "b"}),
+		"name of another type":  doc.Set("users[c]", map[string]any{"name": nil}),
+		"index of an input":     doc.Set("streams[s].inputs[0]", push),
+		"index of a push":       doc.Set("streams[s].outputs.push[0]", push),
+		"entry of a plain list": doc.Set("streams[s].dvr.renditions[720p]", map[string]any{}),
+		"get by index":          doc.Get("streams[s].inputs[0]", &push),
+	} {
+		if err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	if got, _ := doc.Text(); string(got) != text {
+		t.Errorf("a refused edit changed the text:\n%s", got)
+	}
+	names := []string{"kept"}
+	if err := doc.Get("users[b].streams", &names); !errors.Is(err, ErrNoConfigKey) {
+		t.Errorf("a null value: %v, %v", names, err)
+	}
+	if err := doc.Set("streams[s].outputs.push[backup]", push); err != nil {
+		t.Error(err)
+	}
+	if err := doc.Set("streams[2026]", map[string]any{}); err != nil {
+		t.Errorf("a stream may have a name of digits: %v", err)
+	}
+	if err := doc.Get("streams[2026]", new(Stream)); err != nil {
+		t.Error(err)
+	}
+	if _, err := ParseConfig([]byte("a: 1\n---\nb: 2\n")); err == nil {
+		t.Error("ParseConfig dropped a second document")
+	}
+	if _, err := ParseConfig([]byte("---\na: 1\n...\n")); err != nil {
+		t.Error(err)
+	}
+}

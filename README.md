@@ -30,8 +30,8 @@ An SDK on a server older than the one it is made for lacks what that server lack
 - A write with a field that the server does not know is refused by the server, with `CodeBadRequest`.
 
 On a server newer than the SDK, everything the SDK knows goes on working. A document that holds a field the SDK does
-not know is read, and `Put` and `Update` refuse to write it back with `ErrUnknownFields`, because that would drop the
-field. Upgrade the SDK then.
+not know is read, but `Put`, `Update` and `ConfigDocument.Set` refuse to write it back with `ErrUnknownFields`, because
+that would drop the field. Upgrade the SDK then.
 
 The constants `openstreamer.ServerVersion` and `openstreamer.MinServerVersion` hold the same versions.
 [CHANGELOG.md](CHANGELOG.md) names the server of every release.

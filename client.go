@@ -334,10 +334,8 @@ func update[T any](ctx context.Context, try func() (*T, error)) (*T, error) {
 		if attempt == updateAttempts || !HasCode(err, CodePreconditionFailed) {
 			return out, err
 		}
-		select {
-		case <-time.After(rand.N(limit)):
-		case <-ctx.Done():
-			return nil, fmt.Errorf("openstreamer: wait to update again: %w", ctx.Err())
+		if err := sleep(ctx, rand.N(limit)); err != nil {
+			return nil, fmt.Errorf("openstreamer: wait to update again: %w", err)
 		}
 		limit = min(2*limit, updateLastWait)
 	}

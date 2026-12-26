@@ -92,7 +92,8 @@ func Sign(secret []byte, c Claims) (string, error) {
 
 // SignPolicy returns a play token of a stream, signed with the token_secret of the playback policy that
 // the stream names. It opens a stream whose policy has require_token, and never one with outputs.play_auth,
-// which takes a token of [Sign] alone. It needs Open Streamer v2.0.1.
+// which takes a token of [Sign] alone. The server takes it until 60 seconds after expires. It needs Open
+// Streamer v2.0.1.
 func SignPolicy(policySecret []byte, stream string, expires time.Time) (string, error) {
 	if err := check(policySecret, stream, expires); err != nil {
 		return "", err

@@ -32,7 +32,11 @@ A merge of `main` into `release` releases the `Version` of `version.go`:
 1. On `main`, set `Version` in `version.go`, and write its section `## v0.x.y` at the top of `CHANGELOG.md`. For a new
    minor version, add its row to the first table of `README.md`.
 2. Open a pull request from `main` into `release`. The check *release check* says whether the version can be released.
-3. Merge it with **Create a merge commit**. A squash or a rebase is refused.
+3. Merge it with **Create a merge commit**. After a squash or a rebase the workflow releases nothing. Set `release`
+   back to its last released commit then, and open a new pull request.
+
+Protect the branch `release` with a ruleset that requires a pull request and *release check*, and allows only merge
+commits, so that GitHub itself refuses the rest.
 
 `.github/workflows/release.yml` then runs the whole CI on the merge commit, makes the tag and the GitHub release with
 the section of `CHANGELOG.md` as its notes, and installs the release from the Go module proxy. When a job fails

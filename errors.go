@@ -56,7 +56,7 @@ var (
 	// ErrNoRoute is matched by the error of a call that the server has no route for: the server is older
 	// than the route, or the base URL is not the server's API.
 	ErrNoRoute = errors.New("no such route: the server may be older than this method needs, or the base URL may be wrong")
-	// ErrUnknownFields is returned by a Put of a document that was read with a field this SDK does not
+	// ErrUnknownFields is returned by a Put, or a [ConfigDocument.Set], of a document that was read with a field this SDK does not
 	// know. The write would have dropped that field: use an SDK version made for the server's version.
 	ErrUnknownFields = errors.New("openstreamer: the document was read with fields this SDK version does not know, and writing it would drop them")
 )

@@ -59,7 +59,8 @@ type HandleFunc func(ctx context.Context, events []openstreamer.Event) error
 // its events to handle. With several secrets any one of them is good, which lets a target change its secret.
 //
 // It answers 204 once handle returns nil, and 500 when handle fails, which makes the server try again. A
-// request without a valid signature gets 401 and never reaches handle.
+// request without a valid signature gets 401 and never reaches handle. A signed body that is no list of
+// events gets 400, and one over [MaxBody] gets 413: the server drops those events, for they would fail again.
 func NewHandler(handle HandleFunc, secrets ...string) (http.Handler, error) {
 	if handle == nil {
 		return nil, errors.New("webhook: the handle func is nil")

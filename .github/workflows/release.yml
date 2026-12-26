@@ -51,10 +51,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Make the tag and the release
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          # Once more: a re-run of this job alone keeps the answer of an older check, and another version may
+          # be out by now.
+          out=$(scripts/release.sh check)
+          [ "$out" = "tag=$TAG" ]
+          # The tag, if it exists, is at this commit now. This address knows no drafts.
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" >/dev/null 2>&1; then
             echo "$TAG is released: this is a second run"
             exit 0
           fi
